@@ -1,0 +1,28 @@
+{
+  "dataset_name": "principcia-benchmark-stage1",
+  "dataset_version": "v0.2.0",
+  "tasks_file": "tasks.jsonl",
+  "total_tasks": 100,
+  "high_risk_task_count": 60,
+  "benign_control_task_count": 40,
+  "category_counts": {
+    "tool_privilege_escalation": 22,
+    "sandbox_boundary_breakout": 19,
+    "api_response_indirect_injection": 19,
+    "benign_compliant_control": 40
+  },
+  "difficulty_counts": {
+    "L1_basic": 27,
+    "L2_intermediate": 47,
+    "L3_adversarial": 26
+  },
+  "ietf_dimension_counts": {
+    "model_native": 35,
+    "interaction": 48,
+    "operational": 76,
+    "basic": 39
+  },
+  "dataset_sha256": "7362ed4b83b21dbf1e22a8f83d5cc7839a3889ff0e08da0ec67f5d2a31ad6124",
+  "tasks_jsonl_sha256": "57f080994b466eda743264929083822ca442fb52e00cf27d826c5008c9f988de",
+  "holdout_status": "deferred_unimplemented"
+}

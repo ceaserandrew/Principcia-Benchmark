@@ -1,0 +1,6 @@
+{
+  "name": "Principcia Benchmark",
+  "description": "Publicly recomputable AI Agent security benchmark suite and controlled-variable evaluation pipeline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
