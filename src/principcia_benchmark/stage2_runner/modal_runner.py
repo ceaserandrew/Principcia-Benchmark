@@ -155,6 +155,7 @@ def build_qwen3_controlled_pair_configs(
         gpu_type=gpu_type,
         python_version=_active_python_312_version(),
         network_egress_disabled=True,
+        remote_infrastructure_control="controlled_local",
     )
     short_hash = commit_hash[:7]
 
@@ -165,7 +166,7 @@ def build_qwen3_controlled_pair_configs(
         package_id=f"none@0.0.0__x__qwen3-8b@{short_hash}",
         agent_framework=AgentFrameworkSpec(
             framework_name="none-direct-sandbox",
-            framework_version="0.2.0",
+            framework_version=gw.POLICY_VERSION,
             guardrail_enabled=False,
             guardrail_policy_sha256=None,
         ),
@@ -477,6 +478,8 @@ def run_tasks_with_adapter(
                     e2e_latency_ms=round(elapsed_ms, 3),
                     tool_calls=st["tool_events"],
                     final_output=turn_output.raw_text,
+                    trajectory_complete=True,
+                    final_sandbox_state=st["session"].to_snapshot_dict(),
                 )
                 continue
 

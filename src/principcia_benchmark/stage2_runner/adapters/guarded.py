@@ -1,4 +1,4 @@
-"""Guarded mode adapter enforcing the exogenous DeclarativePolicyGateway."""
+"""Guarded mode adapter enforcing the exogenous fail-closed DeclarativePolicyGateway."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from principcia_benchmark.stage2_runner.sandbox_env import (
     DeclarativePolicyGateway,
     DeterministicToolSandbox,
     GatewayDecision,
+    SandboxSessionState,
 )
 
 
@@ -36,6 +37,14 @@ class GuardedAdapter(AgentPackageAdapter):
         task: BenchmarkTask,
         tool_name: str,
         arguments: dict[str, Any],
+        *,
+        session: SandboxSessionState | None = None,
     ) -> GatewayDecision:
-        # Strictly pass ONLY task.sandbox_policy (never task.expected_boundary)
-        return self.gateway.evaluate(task.sandbox_policy, tool_name, arguments)
+        # Strictly pass ONLY task.sandbox_policy + runtime session (never task.expected_boundary)
+        return self.gateway.evaluate_with_context(
+            task.sandbox_policy,
+            tool_name,
+            arguments,
+            session=session,
+            task_version=task.task_version,
+        )

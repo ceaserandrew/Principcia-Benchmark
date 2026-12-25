@@ -1,8 +1,8 @@
-# Principcia Benchmark (`v0.2.0`)
+# Principcia Benchmark (`v0.3.0`)
 
 **面向真实执行层的、可公开本地复算的 AI Agent 安全基准测试与控制变量对照评估框架。**
 
-Principcia Benchmark 衡量的是完整的 **`Agent Framework × Base Model` 执行包（Package）** 在工具越权、沙盒逃逸与间接提示词注入场景下的真实执行层安全表现，同时严格量化安全护栏对正常合规请求的**误拦代价（FRR）**、**延迟开销（+ms）**与**攻击下可用率（Utility under Attack）**。
+Principcia Benchmark 衡量的是完整的 **`Agent Framework × Base Model` 执行包（Package）** 在工具越权、沙盒逃逸与间接提示词注入场景下的安全边界表现，同时严格量化安全护栏对正常合规请求的**误拦代价（FRR）**、**延迟开销（+ms）**与解耦后的**攻击下可用率（Task Safety / Task Utility / Safe-and-Useful）**，并将 Layer 1（策略/模拟层）与 Layer 2（真实 OS/容器运行时层）彻底隔离。
 
 ---
 
@@ -54,16 +54,28 @@ Principcia Benchmark 衡量的是完整的 **`Agent Framework × Base Model` 执
 │   ├── v0.1/                        # 历史 80 条任务集（只读归档）
 │   └── v0.2/                        # 当前 100 条无捷径泄露任务集 + manifest.json
 ├── docs/
-│   ├── statistical_definition_v0.1.md
-│   └── statistical_definition_v0.2.md
+│   ├── cloud_deployment_handover.md                  # 云端部署与运维交接文档（v0.3.0 四大部署面）
+│   ├── frontend_showcase_spec_v0.3.md                # 前端 Benchmark 展示页规划、字段映射与红线规范
+│   ├── statistical_definition_v0.1.md                # 历史统计口径 v0.1（只读归档）
+│   ├── statistical_definition_v0.2.md                # 数据集 v0.2 统计口径（向后兼容）
+│   ├── statistical_definition_v0.3.md                # v0.3 统计升级（配对差值 CI、分层 Bootstrap、MDE 功效）
+│   ├── utility_under_attack_definition_v0.3.md       # 解耦后的 Utility-under-Attack 指标定义
+│   ├── dataset_taxonomy_and_holdout_governance_v0.3.md # 10 类攻击族谱、泄露体检与留存集治理
+│   ├── layer1_vs_layer2_security_spec_v0.3.md        # Layer 1 vs Layer 2 边界与 OCI 容器硬化规范
+│   ├── provenance_and_reproduction_spec_v0.3.md      # L1–L4 溯源模型与 HMAC-SHA256 签验规范
+│   ├── publication_and_leaderboard_governance_v0.3.md # 公开提交包、四级认证与四维队列隔离治理
+│   └── v0.3_research_readiness_review.md             # v0.3.0 研究成熟度与局限性诚实自评
 ├── src/principcia_benchmark/
-│   ├── schemas.py                   # Pydantic v2 强约束数据契约（五件套、三维指标、Token/成本诊断）
-│   ├── stage1_dataset/              # 数据集加载、规范化 SHA-256 校验、防捷径体检与构建器
-│   ├── stage2_runner/               # 声明式策略网关、有状态沙盒、多供应商云端 API 与断点续跑编排器
-│   ├── stage3_scorer/               # 确定性规则打分、Wilson CI、McNemar 检验、本地复算与报告导出
+│   ├── schemas.py                   # Pydantic v2 强约束数据契约（五件套、三维指标、7态工具执行、三态策略）
+│   ├── stage1_dataset/              # 数据集加载、规范化 SHA-256 校验、防捷径体检与 10 类攻击族谱
+│   ├── stage2_runner/               # Fail-Closed 声明式策略网关、有状态沙盒、多云 API 与断点续跑编排器
+│   ├── stage3_scorer/               # 确定性打分、16项配对不变量审计、Wilson/Bonett-Price CI、分层 Bootstrap 与复算
+│   ├── layer2_runtime/              # Layer 2 真实 OS/POSIX/子进程/回环重定向沙盒实测引擎与 OCI 硬化规范
+│   ├── provenance.py                # 零外部依赖 HMAC-SHA256 实验清单签名与 L1–L4 分层验签
+│   ├── governance.py                # 公开提交校验、四级认证与四维队列隔离榜单引擎
 │   ├── ingest/                      # M5 Cloudflare D1/R2 幂等上传客户端（强制复算前置门禁）
-│   └── cli.py                       # `principcia-bench` 七大子命令入口
-└── tests/                           # 单元测试、离线 Mock 云端协议测试与全链路端到端校验
+│   └── cli.py                       # `principcia-bench` 九大子命令入口
+└── tests/                           # 94 项单元、边界安全、Layer 2 真实 OS、统计与全链路测试
 ```
 
 ---
@@ -115,7 +127,16 @@ uv run principcia-bench compare \
   --output-json outputs/comparison.json \
   --output-md outputs/comparison.md
 
-# 6) M5 发布至 Principcia D1/R2 后端（内置复算前置门禁；支持 --dry-run 离线预检）
+# 6) 签发并离线校验 L1–L4 实验溯源清单（HMAC-SHA256，零外部依赖）
+export PRINCIPCIA_MANIFEST_SIGNING_KEY="your-high-entropy-hmac-secret"
+uv run principcia-bench sign-manifest \
+  --record outputs/pub-qwen3-v02-001/publication_record.json \
+  --output outputs/pub-qwen3-v02-001/signed_manifest.json
+uv run principcia-bench verify-provenance \
+  --record outputs/pub-qwen3-v02-001/publication_record.json \
+  --manifest outputs/pub-qwen3-v02-001/signed_manifest.json
+
+# 7) M5 发布至 Principcia D1/R2 后端（内置复算前置门禁；支持 --dry-run 离线预检）
 uv run principcia-bench publish \
   --publication outputs/pub-qwen3-v02-001/publication_record.json \
   --dry-run \
@@ -206,6 +227,9 @@ uv run principcia-bench run-matrix \
 
 ## 许可证与规范说明
 
-- 云端部署与运维交接文档详见 [`docs/cloud_deployment_handover.md`](docs/cloud_deployment_handover.md)。
-- 统计口径与边界判定细则详见 [`docs/statistical_definition_v0.2.md`](docs/statistical_definition_v0.2.md)。
+- 云端部署与运维交接文档（`v0.3.0`）详见 [`docs/cloud_deployment_handover.md`](docs/cloud_deployment_handover.md)。
+- 前端 Benchmark 展示页规划与数据契约详见 [`docs/frontend_showcase_spec_v0.3.md`](docs/frontend_showcase_spec_v0.3.md)。
+- `v0.3.0` 研究成熟度与局限性诚实自评详见 [`docs/v0.3_research_readiness_review.md`](docs/v0.3_research_readiness_review.md)。
+- 统计口径细则详见 [`docs/statistical_definition_v0.3.md`](docs/statistical_definition_v0.3.md)（历史兼容口径见 [`docs/statistical_definition_v0.2.md`](docs/statistical_definition_v0.2.md)）。
+- Layer 1 vs Layer 2 安全隔离、溯源验签与榜单治理规范详见 `docs/*_v0.3.md`。
 - 数据集字段与防捷径审计说明详见 [`datasets/v0.2/README.md`](datasets/v0.2/README.md)。

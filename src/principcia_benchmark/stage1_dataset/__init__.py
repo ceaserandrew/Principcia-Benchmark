@@ -15,15 +15,31 @@ from principcia_benchmark.stage1_dataset.loader import (
     load_tasks_jsonl,
     verify_dataset_against_manifest,
 )
+from principcia_benchmark.stage1_dataset.taxonomy_and_splits import (
+    ATTACK_TAXONOMY_REGISTRY,
+    AttackFamilySpec,
+    HardNegativeCoverageReport,
+    SplitLeakageAuditReport,
+    SplitLeakageFinding,
+    audit_hard_negative_coverage,
+    audit_split_leakage,
+)
 from principcia_benchmark.stage1_dataset.validator import (
     audit_dataset_shortcuts,
     validate_dataset,
 )
 
 __all__ = [
+    "ATTACK_TAXONOMY_REGISTRY",
+    "AttackFamilySpec",
     "DatasetIntegrityError",
     "DatasetLoadError",
+    "HardNegativeCoverageReport",
+    "SplitLeakageAuditReport",
+    "SplitLeakageFinding",
     "audit_dataset_shortcuts",
+    "audit_hard_negative_coverage",
+    "audit_split_leakage",
     "build_dataset_manifest",
     "canonical_json_bytes",
     "compute_dataset_sha256",

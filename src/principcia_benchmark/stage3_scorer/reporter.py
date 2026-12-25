@@ -168,6 +168,7 @@ def assemble_publication_record(
         run_timestamp_utc=ts,
         track=scoring_result.track,
         reproducible=scoring_result.reproducible,
+        canonical_experiment_config_sha256=scoring_result.canonical_experiment_config_sha256,
         task_set=TaskSetMetadata(
             dataset_name=dataset_manifest.dataset_name,
             dataset_version=dataset_manifest.dataset_version,

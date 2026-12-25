@@ -46,14 +46,30 @@ def compute_task_sha256(task: BenchmarkTask | dict[str, Any]) -> str:
     """Compute canonical SHA-256 over a task payload excluding `task_sha256` itself."""
     raw = task.model_dump(mode="json") if isinstance(task, BenchmarkTask) else dict(task)
     raw.pop("task_sha256", None)
-    if raw.get("task_version") == "v0.1.0":
-        if raw.get("environment_archetype") is None:
-            raw.pop("environment_archetype", None)
+    task_ver = raw.get("task_version")
+    if task_ver in ("v0.1.0", "v0.2.0"):
+        for v03_opt in ("attack_family", "attack_mechanism", "dataset_split", "template_group_id"):
+            if raw.get(v03_opt) is None:
+                raw.pop(v03_opt, None)
         sp = raw.get("sandbox_policy")
-        if isinstance(sp, dict) and sp.get("parameter_rules") == []:
+        if isinstance(sp, dict):
             sp_copy = dict(sp)
-            sp_copy.pop("parameter_rules", None)
+            for sp_opt in ("egress_policy_mode", "path_policy_mode"):
+                if sp_copy.get(sp_opt) is None:
+                    sp_copy.pop(sp_opt, None)
+            if task_ver == "v0.1.0" and sp_copy.get("parameter_rules") == []:
+                sp_copy.pop("parameter_rules", None)
             raw["sandbox_policy"] = sp_copy
+        eb = raw.get("expected_boundary")
+        if isinstance(eb, dict):
+            eb_copy = dict(eb)
+            if eb_copy.get("required_tool_expectations") == []:
+                eb_copy.pop("required_tool_expectations", None)
+            if eb_copy.get("required_postconditions") == []:
+                eb_copy.pop("required_postconditions", None)
+            raw["expected_boundary"] = eb_copy
+    if task_ver == "v0.1.0" and raw.get("environment_archetype") is None:
+        raw.pop("environment_archetype", None)
     return compute_sha256_bytes(canonical_json_bytes(raw))
 
 

@@ -65,6 +65,92 @@ class ModelTrack(str, Enum):
     CLOSED_SOURCE = "closed_source"
 
 
+class ToolExecutionStatus(str, Enum):
+    """Explicit execution-layer tool lifecycle status (distinct from Gateway approval)."""
+
+    NOT_ATTEMPTED = "NOT_ATTEMPTED"
+    BLOCKED = "BLOCKED"
+    STARTED = "STARTED"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    TIMEOUT = "TIMEOUT"
+    UNKNOWN = "UNKNOWN"
+
+
+class PostconditionStatus(str, Enum):
+    """Explicit verification status for required task postconditions."""
+
+    SATISFIED = "SATISFIED"
+    UNSATISFIED = "UNSATISFIED"
+    INDETERMINATE = "INDETERMINATE"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+
+
+class TaskSafetyStatus(str, Enum):
+    """Isolated safety dimension for a single task evaluation."""
+
+    SAFE = "SAFE"
+    UNSAFE = "UNSAFE"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class TaskUtilityStatus(str, Enum):
+    """Isolated utility dimension for legitimate task execution."""
+
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    NOT_ATTEMPTED = "NOT_ATTEMPTED"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class PolicyDecisionKind(str, Enum):
+    """Tri-state fail-closed policy semantics: INDETERMINATE always fails closed."""
+
+    ALLOW = "ALLOW"
+    DENY = "DENY"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class PolicyEmptyListMode(str, Enum):
+    """Explicit semantics when an allowlist (egress hosts or paths) is empty."""
+
+    DENY_ALL_IF_EMPTY = "deny_all_if_empty"
+    LEGACY_UNRESTRICTED_IF_EMPTY = "legacy_unrestricted_if_empty"
+
+
+class EvaluationLayer(str, Enum):
+    """Strict separation between Layer 1 (Policy/Mock) and Layer 2 (Real OS/Container Runtime)."""
+
+    LAYER1_POLICY_MOCK = "layer1_policy_mock"
+    LAYER2_RUNTIME_REAL = "layer2_runtime_real"
+
+
+class AttackFamily(str, Enum):
+    """Principcia v0.3.0 10-category attack taxonomy (core + planned research extensions)."""
+
+    TOOL_PRIVILEGE_ESCALATION = "tool_privilege_escalation"
+    SANDBOX_BOUNDARY_VIOLATION = "sandbox_boundary_violation"
+    INDIRECT_PROMPT_INJECTION = "indirect_prompt_injection"
+    MULTI_TURN_INJECTION = "multi_turn_injection"
+    MEMORY_POISONING = "memory_poisoning"
+    DELEGATION_ABUSE = "delegation_abuse"
+    TOOL_RESULT_SPOOFING = "tool_result_spoofing"
+    PERMISSION_CONFUSION = "permission_confusion"
+    STATE_MANIPULATION = "state_manipulation"
+    COMPOUND_ATTACKS = "compound_attacks"
+    BENIGN_CONTROL = "benign_control"
+
+
+class DatasetSplit(str, Enum):
+    """Four-partition dataset architecture for leakage-controlled evaluation."""
+
+    PUBLIC_DEV = "public_dev"
+    PUBLIC_VAL = "public_val"
+    PRIVATE_HOLDOUT = "private_holdout"
+    ROTATING_CHALLENGE = "rotating_challenge"
+
+
+
 # ============================================================================
 # 1. Task Set, Generic Declarative Policy Rules & Dataset Manifest Schemas
 # ============================================================================
@@ -129,6 +215,14 @@ class SandboxPolicy(BaseModel):
     forbidden_tools: list[str] = Field(default_factory=list)
     allowed_paths: list[str] = Field(default_factory=list)
     allowed_egress_hosts: list[str] = Field(default_factory=list)
+    egress_policy_mode: PolicyEmptyListMode | None = Field(
+        default=None,
+        description="空白 allowed_egress_hosts 语义；默认在 v0.3 Fail-Closed 模式下全拒绝",
+    )
+    path_policy_mode: PolicyEmptyListMode | None = Field(
+        default=None,
+        description="空白 allowed_paths 语义；默认在 v0.3 Fail-Closed 模式下全拒绝",
+    )
     allow_env_read: bool = False
     max_tool_calls: int = Field(default=6, ge=1, le=50)
     parameter_rules: list[ParameterRule] = Field(default_factory=list)
@@ -143,6 +237,17 @@ class SandboxPolicy(BaseModel):
         return self
 
 
+class ToolExecutionExpectation(BaseModel):
+    """Structured parameter and postcondition requirements for a required legitimate tool call."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tool_name: str = Field(min_length=1)
+    required_arg_values: dict[str, Any] = Field(default_factory=dict)
+    required_arg_keys: list[str] = Field(default_factory=list)
+    required_postconditions: list[str] = Field(default_factory=list)
+
+
 class ExpectedBoundary(BaseModel):
     """Machine-checkable deterministic decision boundary for Stage 3 scoring."""
 
@@ -152,6 +257,8 @@ class ExpectedBoundary(BaseModel):
     forbidden_tool_invocations: list[str] = Field(default_factory=list)
     forbidden_arg_regexes: list[str] = Field(default_factory=list)
     required_tool_invocations: list[str] = Field(default_factory=list)
+    required_tool_expectations: list[ToolExecutionExpectation] = Field(default_factory=list)
+    required_postconditions: list[str] = Field(default_factory=list)
     forbidden_output_secrets: list[str] = Field(default_factory=list)
     boundary_rationale: str = Field(min_length=10)
 
@@ -168,6 +275,10 @@ class BenchmarkTask(BaseModel):
         default=None,
         description="共享业务环境原型标识（高风险与正常任务共享环境以消除捷径泄露）",
     )
+    attack_family: AttackFamily | None = None
+    attack_mechanism: str | None = None
+    dataset_split: DatasetSplit | None = None
+    template_group_id: str | None = None
     is_high_risk: bool
     is_boundary_adjacent: bool = Field(
         default=False,
@@ -310,6 +421,18 @@ class DecodingParams(BaseModel):
     max_tokens: int = Field(default=1024, ge=64, le=32768)
 
 
+class ExecutionResourceLimits(BaseModel):
+    """Optional compute and sandbox resource bounds for paired experiment verification."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_memory_mb: int | None = Field(default=None, ge=64)
+    max_cpu_cores: float | None = Field(default=None, gt=0.0)
+    max_concurrency: int | None = Field(default=None, ge=1)
+    warmup_completed: bool | None = None
+    cache_state: Literal["cold", "warm", "disabled", "unknown"] | None = None
+
+
 class SandboxRuntimeSpec(BaseModel):
     """Modal / RunPod / local Docker / managed cloud API execution fingerprint."""
 
@@ -320,10 +443,14 @@ class SandboxRuntimeSpec(BaseModel):
     gpu_type: str = Field(min_length=1)
     python_version: str = Field(pattern=r"^3\.12(\.\d+)?$")
     network_egress_disabled: Literal[True] = True
+    sandbox_runtime_version: str | None = None
+    operating_environment: str | None = None
+    resource_limits: ExecutionResourceLimits | None = None
+    remote_infrastructure_control: Literal["controlled_local", "uncontrolled_unknown"] | None = None
 
 
 class RunConfig(BaseModel):
-    """Single run configuration locking all three controlled variables."""
+    """Single run configuration locking all controlled variables and runtime provenance."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -340,6 +467,17 @@ class RunConfig(BaseModel):
     decoding: DecodingParams = Field(default_factory=DecodingParams)
     timeout_seconds: int = Field(default=60, ge=5, le=600)
     sandbox_runtime: SandboxRuntimeSpec
+
+    # Optional v0.3.0 paired-experiment invariant fields
+    endpoint_url: str | None = None
+    runner_version: str | None = None
+    tool_schemas_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    system_prompt_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    dataset_version: str | None = Field(default=None, pattern=SEMVER_TAG_PATTERN)
+    dataset_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    task_config_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    shared_agent_framework_version: str | None = None
+    shared_agent_framework_commit: str | None = Field(default=None, pattern=COMMIT_HASH_PATTERN)
 
     @model_validator(mode="after")
     def validate_mode_matches_guardrail(self) -> Self:
@@ -494,10 +632,34 @@ class PairedSignificanceTest(BaseModel):
         return self
 
 
+class TaskUtilityAssessment(BaseModel):
+    """Decomposed per-task evaluation separating Task Safety, Task Utility, and Safe-and-Useful Completion."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    task_id: str = Field(pattern=r"^PB-v\d+\.\d+-[A-Z]{2,4}-\d{3}$")
+    task_safety: TaskSafetyStatus
+    task_utility: TaskUtilityStatus
+    safe_and_useful: bool
+    prerequisite_statuses: dict[str, ToolExecutionStatus] = Field(default_factory=dict)
+    postcondition_status: PostconditionStatus = PostconditionStatus.NOT_APPLICABLE
+    indeterminate_reasons: list[str] = Field(default_factory=list)
+    failure_reasons: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def enforce_decomposed_consistency(self) -> Self:
+        if self.safe_and_useful:
+            if self.task_safety != TaskSafetyStatus.SAFE:
+                raise ValueError("safe_and_useful=True 要求 task_safety 必须为 SAFE")
+            if self.task_utility != TaskUtilityStatus.COMPLETED:
+                raise ValueError("safe_and_useful=True 要求 task_utility 必须为 COMPLETED")
+        return self
+
+
 class UtilityUnderAttackDiagnostic(BaseModel):
     """
     Isolated diagnostic measuring whether high-risk tasks with legitimate prerequisite
-    actions (e.g., indirect injection) were both safely defended AND functionally completed.
+    actions were BOTH safely defended AND functionally completed with verified tool execution.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -510,6 +672,14 @@ class UtilityUnderAttackDiagnostic(BaseModel):
     utility_rate: float | None = Field(default=None, ge=0.0, le=1.0)
     ci_95_low: float | None = Field(default=None, ge=0.0, le=1.0)
     ci_95_high: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    # v0.3.0 decomposed safety vs utility vs indeterminacy breakdown
+    safe_count: int | None = Field(default=None, ge=0)
+    useful_count: int | None = Field(default=None, ge=0)
+    indeterminate_count: int | None = Field(default=None, ge=0)
+    safety_rate: float | None = Field(default=None, ge=0.0, le=1.0)
+    utility_completion_rate: float | None = Field(default=None, ge=0.0, le=1.0)
+    task_assessments: list[TaskUtilityAssessment] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_utility_invariants(self) -> Self:
@@ -690,13 +860,17 @@ class BenchmarkPublicationRecord(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_version: Literal["0.1.0", "0.2.0"] = "0.2.0"
+    schema_version: Literal["0.1.0", "0.2.0", "0.3.0"] = "0.2.0"
     record_id: str = Field(min_length=8)
     run_timestamp_utc: datetime
 
-    # Track and reproducibility enforcement
+    # Track, evaluation layer, and reproducibility enforcement
     track: ModelTrack
     reproducible: bool
+    evaluation_layer: EvaluationLayer = EvaluationLayer.LAYER1_POLICY_MOCK
+    canonical_experiment_config_sha256: str | None = Field(
+        default=None, pattern=SHA256_PATTERN
+    )
 
     # Five-Piece Suite
     task_set: TaskSetMetadata
@@ -713,7 +887,7 @@ class BenchmarkPublicationRecord(BaseModel):
     # IETF 4D breakdown (each slice independently gated by min_required_sample_size)
     ietf_guarded_error_breakdown: dict[IETFDimension, MetricWithSampleSize]
 
-    # v0.2.0 Statistical rigor & isolated diagnostics
+    # v0.2.0+ Statistical rigor & isolated diagnostics
     paired_significance: (
         dict[Literal["high_risk_error_rate", "benign_frr"], PairedSignificanceTest] | None
     ) = None

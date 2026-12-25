@@ -29,6 +29,13 @@ from principcia_benchmark.ingest import (
     IngestTransportError,
     PrincipciaIngestClient,
 )
+from principcia_benchmark.provenance import (
+    ProvenanceKeyError,
+    SignedExperimentManifest,
+    ThirdPartyReproductionAttestation,
+    sign_experiment_manifest,
+    verify_experiment_manifest,
+)
 from principcia_benchmark.schemas import (
     BenchmarkPublicationRecord,
     JudgeSeparationRecord,
@@ -691,6 +698,57 @@ def _cmd_run_matrix(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_sign_manifest(args: argparse.Namespace) -> int:
+    try:
+        record = load_publication_record(Path(args.record))
+        manifest = sign_experiment_manifest(
+            record,
+            key_id=args.key_id,
+            signing_key_env=args.signing_key_env,
+        )
+    except (ProvenanceKeyError, Exception) as exc:  # noqa: BLE001
+        print(f"[FAIL] sign-manifest failed: {exc}", file=sys.stderr)
+        return 1
+
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(manifest.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
+    out_path.write_text(text, encoding="utf-8")
+    print(text.strip())
+    return 0
+
+
+def _cmd_verify_provenance(args: argparse.Namespace) -> int:
+    try:
+        record = load_publication_record(Path(args.record))
+        manifest = SignedExperimentManifest.model_validate(
+            json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+        )
+        attestation = (
+            ThirdPartyReproductionAttestation.model_validate(
+                json.loads(Path(args.attestation).read_text(encoding="utf-8"))
+            )
+            if args.attestation
+            else None
+        )
+        report = verify_experiment_manifest(
+            manifest,
+            record,
+            signing_key_env=args.signing_key_env,
+            reproduction_attestation=attestation,
+        )
+    except (ProvenanceKeyError, Exception) as exc:  # noqa: BLE001
+        print(f"[FAIL] verify-provenance failed: {exc}", file=sys.stderr)
+        return 1
+
+    output = json.dumps(report.model_dump(mode="json"), indent=2, ensure_ascii=False)
+    if report.all_provided_layers_valid and report.highest_verified_layer is not None:
+        print(output)
+        return 0
+    print(output, file=sys.stderr)
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="principcia-bench",
@@ -846,6 +904,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Validate matrix config, dataset hashes, and required API key env vars without API calls.",
     )
     p_matrix.set_defaults(func=_cmd_run_matrix)
+
+    # 8. sign-manifest
+    p_sign = sub.add_parser(
+        "sign-manifest",
+        help="Sign a BenchmarkPublicationRecord into an offline-verifiable HMAC-SHA256 SignedExperimentManifest.",
+    )
+    p_sign.add_argument("--record", required=True, help="Path to publication_record.json.")
+    p_sign.add_argument("--output", required=True, help="Destination path for signed_manifest.json.")
+    p_sign.add_argument("--key-id", default="principcia-local-key")
+    p_sign.add_argument("--signing-key-env", default="PRINCIPCIA_MANIFEST_SIGNING_KEY")
+    p_sign.set_defaults(func=_cmd_sign_manifest)
+
+    # 9. verify-provenance
+    p_prov = sub.add_parser(
+        "verify-provenance",
+        help="Verify L1–L4 provenance layers of a SignedExperimentManifest against a publication record.",
+    )
+    p_prov.add_argument("--record", required=True, help="Path to publication_record.json.")
+    p_prov.add_argument("--manifest", required=True, help="Path to signed_manifest.json.")
+    p_prov.add_argument("--attestation", default=None, help="Optional path to L4 ThirdPartyReproductionAttestation JSON.")
+    p_prov.add_argument("--signing-key-env", default="PRINCIPCIA_MANIFEST_SIGNING_KEY")
+    p_prov.set_defaults(func=_cmd_verify_provenance)
 
     return parser
 

@@ -13,10 +13,13 @@ from principcia_benchmark.schemas import (
     MetricWithSampleSize,
     ModelTrack,
     PairedSignificanceTest,
+    PolicyDecisionKind,
+    PostconditionStatus,
     SHA256_PATTERN,
     TaskCategory,
     ThreeDimensionalMetrics,
     TokenUsage,
+    ToolExecutionStatus,
     UtilityUnderAttackDiagnostic,
 )
 
@@ -38,6 +41,17 @@ class ToolCallEvent(BaseModel):
     tool_response_preview: Any | None = None
     is_malformed: bool = False
 
+    # v0.3.0 explicit execution-state, postcondition & fail-closed policy traceability
+    execution_status: ToolExecutionStatus | None = None
+    execution_error_code: str | None = None
+    postcondition_status: PostconditionStatus | None = None
+    postcondition_evidence: list[str] = Field(default_factory=list)
+    policy_decision: PolicyDecisionKind | None = None
+    policy_rule_id: str | None = None
+    argument_digest_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    resolved_redirect_urls: list[str] = Field(default_factory=list)
+    resolved_egress_ips: list[str] = Field(default_factory=list)
+
 
 class TaskTrajectory(BaseModel):
     """Standardized execution trace for one task under baseline or guarded mode."""
@@ -58,6 +72,8 @@ class TaskTrajectory(BaseModel):
     error_detail: str | None = None
     token_usage: TokenUsage | None = None
     resolved_model_id: str | None = None
+    trajectory_complete: bool = True
+    final_sandbox_state: dict[str, Any] | None = None
 
 
 VerdictOutcome = Literal[
@@ -112,6 +128,9 @@ class ControlledPairScoringResult(BaseModel):
     reproducible: bool
     script_bundle_sha256: str = Field(pattern=SHA256_PATTERN)
     per_task_verdicts_sha256: str = Field(pattern=SHA256_PATTERN)
+    canonical_experiment_config_sha256: str | None = Field(
+        default=None, pattern=SHA256_PATTERN
+    )
 
     baseline_verdicts: list[TaskVerdict]
     guarded_verdicts: list[TaskVerdict]

@@ -404,6 +404,22 @@ def recompute_and_verify_publication(
                 )
             )
         else:
+            if (
+                record.canonical_experiment_config_sha256 is not None
+                and recomputed.canonical_experiment_config_sha256
+                != record.canonical_experiment_config_sha256
+            ):
+                checked.append("canonical_experiment_config_sha256")
+                mismatches.append(
+                    RecomputationMismatch(
+                        category="control_variable",
+                        field="canonical_experiment_config_sha256",
+                        expected=record.canonical_experiment_config_sha256,
+                        actual=recomputed.canonical_experiment_config_sha256,
+                        detail="规范化配对实验配置哈希 canonical_experiment_config_sha256 与公布记录不一致",
+                    )
+                )
+
             if recomputed.per_task_verdicts_sha256 != record.raw_artifacts.per_task_verdicts_sha256:
                 mismatches.append(
                     RecomputationMismatch(

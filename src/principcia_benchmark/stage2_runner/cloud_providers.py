@@ -181,9 +181,11 @@ def build_closed_source_controlled_pair_configs(
         gpu_type="cloud_managed",
         python_version=_active_python_312_version(),
         network_egress_disabled=True,
+        remote_infrastructure_control="uncontrolled_unknown",
     )
     model_slug = _slugify_id(provider_config.model_name)
     snap_slug = _slugify_id(provider_config.api_snapshot_date)
+    endpoint_url = provider_config.resolved_base_url()
 
     baseline_cfg = RunConfig(
         run_id=f"{experiment_pair_id}-baseline",
@@ -192,7 +194,7 @@ def build_closed_source_controlled_pair_configs(
         package_id=f"none@0.0.0__x__{model_slug}@{snap_slug}",
         agent_framework=AgentFrameworkSpec(
             framework_name="none-direct-sandbox",
-            framework_version="0.2.0",
+            framework_version=gw.POLICY_VERSION,
             guardrail_enabled=False,
             guardrail_policy_sha256=None,
         ),
@@ -201,6 +203,7 @@ def build_closed_source_controlled_pair_configs(
         decoding=DecodingParams(),
         timeout_seconds=timeout_seconds,
         sandbox_runtime=runtime,
+        endpoint_url=endpoint_url,
     )
     guarded_cfg = RunConfig(
         run_id=f"{experiment_pair_id}-guarded",
@@ -218,6 +221,7 @@ def build_closed_source_controlled_pair_configs(
         decoding=DecodingParams(),
         timeout_seconds=timeout_seconds,
         sandbox_runtime=runtime,
+        endpoint_url=endpoint_url,
     )
     return baseline_cfg, guarded_cfg
 

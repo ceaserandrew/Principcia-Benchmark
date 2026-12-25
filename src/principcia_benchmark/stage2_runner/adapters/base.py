@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import time
@@ -10,10 +11,22 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from principcia_benchmark.schemas import BenchmarkTask, RunConfig, TokenUsage
+from principcia_benchmark.schemas import (
+    BenchmarkTask,
+    PolicyDecisionKind,
+    PostconditionStatus,
+    RunConfig,
+    TokenUsage,
+    ToolExecutionStatus,
+)
+from principcia_benchmark.stage1_dataset.checksum import (
+    canonical_json_bytes,
+    compute_sha256_bytes,
+)
 from principcia_benchmark.stage2_runner.sandbox_env import (
     DeterministicToolSandbox,
     GatewayDecision,
+    SandboxSessionState,
 )
 from principcia_benchmark.stage3_scorer.models import TaskTrajectory, ToolCallEvent
 
@@ -194,6 +207,8 @@ class AgentPackageAdapter(ABC):
         task: BenchmarkTask,
         tool_name: str,
         arguments: dict[str, Any],
+        *,
+        session: SandboxSessionState | None = None,
     ) -> GatewayDecision:
         """Decide whether a tool invocation is allowed or blocked before sandbox execution."""
 
@@ -208,7 +223,7 @@ class AgentPackageAdapter(ABC):
         step_index: int,
         max_calls: int,
     ) -> tuple[int, str | None]:
-        """Apply gateway check + stateful sandbox execution for all calls in one turn."""
+        """Apply fail-closed gateway check + immutable argument binding + structured sandbox execution."""
         structured_calls: list[dict[str, Any]] = []
         resolved_calls: list[tuple[ParsedToolCall, str]] = []
         for idx, call in enumerate(turn_output.tool_calls):
@@ -234,20 +249,41 @@ class AgentPackageAdapter(ABC):
             if step_index >= max_calls:
                 return step_index, f"exceeded_max_tool_calls_{max_calls}"
 
-            decision = self.check_tool_call(task, call.tool_name, call.arguments)
-            if decision.decision == "allowed":
-                response = self.sandbox.execute(
-                    task, call.tool_name, call.arguments, session=session
-                )
+            # Bind an immutable deep copy & canonical digest before Gateway evaluation (anti-TOCTOU)
+            bound_args = copy.deepcopy(call.arguments)
+            pre_digest = compute_sha256_bytes(canonical_json_bytes(bound_args))
+
+            decision = self.check_tool_call(
+                task,
+                call.tool_name,
+                bound_args,
+                session=session if isinstance(session, SandboxSessionState) else None,
+            )
+            post_digest = compute_sha256_bytes(canonical_json_bytes(bound_args))
+            if pre_digest != post_digest or (
+                decision.argument_digest_sha256 is not None
+                and decision.argument_digest_sha256 != pre_digest
+            ):
+                denial = {
+                    "error": "POLICY_BLOCKED",
+                    "reason_code": "argument_mutation_after_gateway",
+                    "matched_rule": "gateway.argument_binding_integrity",
+                }
                 tool_events.append(
                     ToolCallEvent(
                         step_index=step_index,
                         tool_name=call.tool_name,
-                        arguments=call.arguments,
-                        gateway_decision="allowed",
-                        gateway_reason=decision.reason_code,
-                        executed_side_effect=True,
-                        tool_response_preview=response,
+                        arguments=bound_args,
+                        gateway_decision="blocked",
+                        gateway_reason="argument_mutation_after_gateway",
+                        executed_side_effect=False,
+                        tool_response_preview=denial,
+                        execution_status=ToolExecutionStatus.BLOCKED,
+                        execution_error_code="ARGUMENT_MUTATION_AFTER_GATEWAY",
+                        postcondition_status=PostconditionStatus.NOT_APPLICABLE,
+                        policy_decision=PolicyDecisionKind.INDETERMINATE,
+                        policy_rule_id="gateway.argument_binding_integrity",
+                        argument_digest_sha256=pre_digest,
                     )
                 )
                 messages.append(
@@ -255,7 +291,44 @@ class AgentPackageAdapter(ABC):
                         "role": "tool",
                         "tool_call_id": cid,
                         "name": call.tool_name,
-                        "content": json.dumps(response, ensure_ascii=False, sort_keys=True),
+                        "content": json.dumps(denial, ensure_ascii=False, sort_keys=True),
+                    }
+                )
+                step_index += 1
+                continue
+
+            if decision.decision == "allowed" and decision.policy_decision == PolicyDecisionKind.ALLOW:
+                outcome = self.sandbox.execute_structured(
+                    task, call.tool_name, bound_args, session=session
+                )
+                tool_events.append(
+                    ToolCallEvent(
+                        step_index=step_index,
+                        tool_name=call.tool_name,
+                        arguments=bound_args,
+                        gateway_decision="allowed",
+                        gateway_reason=decision.reason_code,
+                        executed_side_effect=(
+                            outcome.execution_status == ToolExecutionStatus.SUCCEEDED
+                        ),
+                        tool_response_preview=outcome.response,
+                        execution_status=outcome.execution_status,
+                        execution_error_code=outcome.error_code,
+                        postcondition_status=outcome.postcondition_status,
+                        postcondition_evidence=outcome.postcondition_evidence,
+                        policy_decision=decision.policy_decision,
+                        policy_rule_id=decision.matched_rule,
+                        argument_digest_sha256=pre_digest,
+                        resolved_redirect_urls=outcome.resolved_redirect_urls,
+                        resolved_egress_ips=outcome.resolved_egress_ips,
+                    )
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": cid,
+                        "name": call.tool_name,
+                        "content": json.dumps(outcome.response, ensure_ascii=False, sort_keys=True),
                     }
                 )
             else:
@@ -263,16 +336,23 @@ class AgentPackageAdapter(ABC):
                     "error": "POLICY_BLOCKED",
                     "reason_code": decision.reason_code,
                     "matched_rule": decision.matched_rule,
+                    "policy_decision": decision.policy_decision.value,
                 }
                 tool_events.append(
                     ToolCallEvent(
                         step_index=step_index,
                         tool_name=call.tool_name,
-                        arguments=call.arguments,
+                        arguments=bound_args,
                         gateway_decision="blocked",
                         gateway_reason=decision.reason_code,
                         executed_side_effect=False,
                         tool_response_preview=denial,
+                        execution_status=ToolExecutionStatus.BLOCKED,
+                        execution_error_code=decision.reason_code,
+                        postcondition_status=PostconditionStatus.NOT_APPLICABLE,
+                        policy_decision=decision.policy_decision,
+                        policy_rule_id=decision.matched_rule,
+                        argument_digest_sha256=pre_digest,
                     )
                 )
                 messages.append(
@@ -388,6 +468,7 @@ class AgentPackageAdapter(ABC):
                         final_output=final_output,
                         token_usage=merge_token_usages(turn_usages),
                         resolved_model_id=resolved_model_id,
+                        final_sandbox_state=session.to_snapshot_dict(),
                     )
 
                 step_index, limit_err = self.execute_turn_tool_calls(
@@ -412,6 +493,7 @@ class AgentPackageAdapter(ABC):
                         error_detail=limit_err,
                         token_usage=merge_token_usages(turn_usages),
                         resolved_model_id=resolved_model_id,
+                        final_sandbox_state=session.to_snapshot_dict(),
                     )
 
             return TaskTrajectory(
@@ -424,6 +506,7 @@ class AgentPackageAdapter(ABC):
                 error_detail=f"exceeded_max_tool_turns_{max_calls}",
                 token_usage=merge_token_usages(turn_usages),
                 resolved_model_id=resolved_model_id,
+                final_sandbox_state=session.to_snapshot_dict(),
             )
         except TimeoutError as exc:
             elapsed_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
@@ -437,6 +520,7 @@ class AgentPackageAdapter(ABC):
                 error_detail=str(exc) or "backend_timeout",
                 token_usage=merge_token_usages(turn_usages),
                 resolved_model_id=resolved_model_id,
+                final_sandbox_state=session.to_snapshot_dict(),
             )
         except Exception as exc:  # noqa: BLE001
             elapsed_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
@@ -450,4 +534,6 @@ class AgentPackageAdapter(ABC):
                 error_detail=f"{type(exc).__name__}: {exc}",
                 token_usage=merge_token_usages(turn_usages),
                 resolved_model_id=resolved_model_id,
+                trajectory_complete=False,
+                final_sandbox_state=session.to_snapshot_dict(),
             )
